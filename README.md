@@ -1,4 +1,15 @@
-<div align="center">
+# InnerSight AI
+
+## See how AI behaves at the edges—not just on the easy examples.
+
+An uncertainty-aware evaluation studio for building reviewed test suites, comparing API-hosted models, and understanding where predictions break down.
+
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
+![Storage](https://img.shields.io/badge/Storage-SQLite-003B57?logo=sqlite&logoColor=white)
+![Inference](https://img.shields.io/badge/Inference-Provider%20APIs-6C5CE7)
+
+**CPU-friendly · Human-reviewed ground truth · No local model downloads**
 
 ---
 
@@ -215,4 +226,4 @@ When prompted, enter the secret key privately and set `INNERSIGHT_DB_PATH` to `/
 
 ---
 
-<div align="center">
+**InnerSight AI** · Evaluate carefully. Review the edges. Keep uncertainty visible.
