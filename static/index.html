@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>InnerSight AI — Model evaluation</title>
+    <link rel="stylesheet" href="/static/styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Workspace navigation">
+        <a class="brand" href="/" aria-label="InnerSight AI home">
+          <span class="brand-mark" aria-hidden="true">IS</span>
+          <span><strong>InnerSight</strong><small>AI testing studio</small></span>
+        </a>
+        <div class="sidebar-heading">
+          <span>TEST SUITES</span>
+          <button id="new-suite-button" class="icon-button" type="button" aria-label="Create a test suite" title="Create a test suite">+</button>
+        </div>
+        <nav id="suite-list" class="suite-list" aria-label="Test suites"></nav>
+        <div class="sidebar-foot">
+          <span class="cpu-dot" aria-hidden="true"></span>
+          <span>API inference · no local GPU</span>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">MODEL QUALITY WORKSPACE</p>
+            <h1 id="page-title">Evaluate with confidence</h1>
+          </div>
+          <a class="text-link" href="/docs" target="_blank" rel="noreferrer">API docs <span aria-hidden="true">↗</span></a>
+        </header>
+
+        <details id="suite-editor" class="panel editor-panel">
+          <summary><span id="suite-editor-title">Edit suite setup</span><span class="summary-hint">Name, task, labels &amp; optional rules</span></summary>
+          <form id="suite-form" class="form-grid">
+            <label>Suite name<input id="suite-form-name" name="name" required maxlength="120"></label>
+            <label>Task description<textarea id="suite-form-task" name="task_description" required maxlength="2000" rows="2"></textarea></label>
+            <label>Labels <span class="label-help">One per line · at least two</span><textarea id="suite-form-labels" name="labels" required rows="3"></textarea></label>
+            <label>Optional validation rules <span class="label-help">JSON: required_terms, min_input_length, max_input_length</span><textarea id="suite-form-rules" name="validation_rules" rows="3" placeholder='{"required_terms":["order"]}'></textarea></label>
+            <div class="form-actions"><button class="button primary" type="submit">Save suite</button><button id="cancel-suite-edit" class="button secondary" type="button">Cancel</button></div>
+            <p id="suite-form-error" class="form-error" role="alert"></p>
+          </form>
+        </details>
+
+        <section id="empty-state" class="empty-state panel">
+          <div class="empty-icon" aria-hidden="true">✳</div>
+          <p class="eyebrow">WELCOME TO INNERSIGHT</p>
+          <h2>Find the edge cases your model misses.</h2>
+          <p>Create a classification suite, review meaningful test cases, then compare configured models. Generated labels stay unapproved until a person reviews them.</p>
+          <button id="empty-create-button" class="button primary" type="button">Create your first suite</button>
+        </section>
+
+        <section id="suite-workspace" hidden>
+          <div class="suite-header panel">
+            <div class="suite-title">
+              <div class="suite-icon" aria-hidden="true">◎</div>
+              <div>
+                <p class="eyebrow">ACTIVE TEST SUITE</p>
+                <h2 id="suite-name"></h2>
+                <p id="suite-description" class="muted"></p>
+              </div>
+            </div>
+            <div class="header-actions">
+              <button id="edit-suite-button" class="button secondary" type="button">Edit suite</button>
+              <a id="export-cases-json" class="button secondary" href="#">Cases JSON</a>
+              <a id="export-cases-csv" class="button secondary" href="#">Cases CSV</a>
+            </div>
+          </div>
+
+          <div class="content-grid">
+            <section class="panel case-builder">
+              <div class="section-title">
+                <div><p class="eyebrow">TEST DATA</p><h3>Build your test set</h3></div>
+                <span id="case-count" class="count-pill">0 cases</span>
+              </div>
+              <form id="case-form">
+                <label for="case-input">Test input</label>
+                <textarea id="case-input" rows="3" required maxlength="10000" placeholder="Paste a realistic model input…"></textarea>
+                <div class="two-col">
+                  <label for="case-label">Expected label <select id="case-label"><option value="">Needs review / unknown</option></select></label>
+                  <label for="case-notes">Notes <input id="case-notes" maxlength="2000" placeholder="Optional context"></label>
+                </div>
+                <button class="button secondary full-width" type="submit">Add manual case</button>
+                <p id="case-form-error" class="form-error" role="alert"></p>
+              </form>
+              <div class="divider"><span>OR GENERATE DETERMINISTIC EDGE CASES</span></div>
+              <form id="generate-form" class="generate-row">
+                <label for="generate-count">Cases per label <select id="generate-count"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>
+                <button class="button primary" type="submit">Generate cases</button>
+              </form>
+              <p class="helper-text">Templates include ambiguity, missing details, typos, paraphrases, contradictions, rare combinations, and out-of-scope inputs. Every generated case needs human approval.</p>
+              <div class="divider"><span>OR IMPORT A DATASET</span></div>
+              <form id="import-form" class="import-form">
+                <label for="import-file">Choose a CSV or JSON file<input id="import-file" type="file" accept=".csv,.json,text/csv,application/json" required></label>
+                <div class="import-actions">
+                  <button id="import-button" class="button primary" type="submit">Import cases</button>
+                  <a class="text-link" href="/api/cases/import-template.csv" download>Download CSV template</a>
+                </div>
+                <p class="helper-text">CSV headers: <code>input,expected_label,source_type,notes</code>. Common <code>text,label</code> columns and this app's exported CSV/JSON are also supported. JSON can be a list of cases or an object with a <code>cases</code> list. Max 2 MB / 500 cases. Imported cases need review before evaluation.</p>
+                <p id="import-feedback" class="import-feedback" role="status" aria-live="polite"></p>
+                <p id="import-error" class="form-error" role="alert"></p>
+              </form>
+            </section>
+
+            <section class="panel model-panel">
+              <div class="section-title"><div><p class="eyebrow">INFERENCE</p><h3>Choose models</h3></div><span class="api-tag">SERVER-SIDE API</span></div>
+              <p class="helper-text">Exact configured model IDs are shown below. Missing keys or unsupported provider/model combinations appear as explicit errors; there is no fallback.</p>
+              <div id="model-options" class="model-options"></div>
+              <button id="run-button" class="button primary full-width" type="button">Run approved cases</button>
+              <p id="run-error" class="form-error" role="alert"></p>
+              <div id="run-history-wrap" class="run-history-wrap" hidden>
+                <label for="run-history">Saved evaluation runs</label>
+                <select id="run-history"></select>
+              </div>
+            </section>
+          </div>
+
+          <section class="panel metrics-panel">
+            <div class="section-title metrics-heading">
+              <div><p class="eyebrow">EVALUATION</p><h3 id="results-heading">Results overview</h3></div>
+              <div class="metric-definitions"><span><b>Accuracy</b> · matches reviewed labels</span><span><b>Confidence</b> · model self-report, not correctness</span><span><b>Agreement</b> · model overlap, not truth</span></div>
+            </div>
+            <div id="metric-cards" class="metric-cards"></div>
+            <div id="model-metrics" class="model-metrics"></div>
+            <div class="results-toolbar">
+              <div><h3>Case results</h3><p class="muted">Expected labels are snapshots from the time of each run.</p></div>
+              <div class="filter-row">
+                <label for="result-filter">Filter results</label>
+                <select id="result-filter">
+                  <option value="all">All results</option>
+                  <option value="correct">Correct</option>
+                  <option value="incorrect">Incorrect</option>
+                  <option value="uncertain">Uncertain</option>
+                  <option value="disagreement">Disagreement</option>
+                  <option value="needs_review">Needs review</option>
+                  <option value="api_error">API error</option>
+                </select>
+                <a id="export-run-json" class="button secondary small-button" href="#" hidden>Run JSON</a>
+                <a id="export-run-csv" class="button secondary small-button" href="#" hidden>Run CSV</a>
+              </div>
+            </div>
+            <div id="results-list" class="results-list"></div>
+          </section>
+
+          <section class="panel review-panel">
+            <div class="section-title"><div><p class="eyebrow">HUMAN REVIEW</p><h3>Test cases</h3></div><label class="filter-row compact">Show <select id="case-filter"><option value="all">All cases</option><option value="needs_review">Needs review</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="invalid">Invalid</option></select></label></div>
+            <div id="cases-list" class="cases-list"></div>
+            <p id="review-error" class="form-error" role="alert"></p>
+          </section>
+        </section>
+        <footer class="footer">InnerSight AI <span>·</span> Synthetic cases are proposals, not ground truth. Review labels before evaluation.</footer>
+      </main>
+    </div>
+
+    <dialog id="case-edit-dialog" class="edit-dialog">
+      <form id="case-edit-form" method="dialog">
+        <h2>Edit test case</h2>
+        <input id="edit-case-id" type="hidden">
+        <label for="edit-case-input">Input<textarea id="edit-case-input" rows="5" required maxlength="10000"></textarea></label>
+        <label for="edit-case-label">Expected label<select id="edit-case-label"></select></label>
+        <label for="edit-case-notes">Notes<textarea id="edit-case-notes" rows="2" maxlength="2000"></textarea></label>
+        <p id="edit-case-error" class="form-error" role="alert"></p>
+        <div class="form-actions"><button class="button primary" type="submit">Save changes</button><button id="close-edit-case" class="button secondary" type="button">Cancel</button></div>
+      </form>
+    </dialog>
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>
