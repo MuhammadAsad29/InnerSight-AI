@@ -79,6 +79,13 @@ def _case_dict(row: Any) -> dict[str, Any]:
     return dict(row)
 
 
+def _canonical_label(label: str | None, labels: list[str]) -> str | None:
+    if label is None:
+        return None
+    cleaned = label.strip()
+    return next((allowed for allowed in labels if allowed.casefold() == cleaned.casefold()), cleaned)
+
+
 def _run_detail(run_id: str) -> dict[str, Any]:
     with db.connect() as connection:
         run = connection.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
@@ -331,6 +338,7 @@ def update_suite(suite_id: str, payload: SuiteUpdate) -> dict[str, Any]:
 def create_case(suite_id: str, payload: CaseCreate) -> dict[str, Any]:
     suite = _get_suite(suite_id)
     normalized = normalized_input(payload.input)
+    expected_label = _canonical_label(payload.expected_label, suite["labels"])
     with db.connect() as connection:
         existing = connection.execute(
             "SELECT id, input FROM cases WHERE suite_id = ?",
@@ -339,7 +347,7 @@ def create_case(suite_id: str, payload: CaseCreate) -> dict[str, Any]:
         duplicate = next((row["id"] for row in existing if normalized_input(row["input"]) == normalized), None)
         status, message = validate_case(
             payload.input,
-            payload.expected_label,
+            expected_label,
             suite["labels"],
             suite["validation_rules"],
         )
@@ -358,7 +366,7 @@ def create_case(suite_id: str, payload: CaseCreate) -> dict[str, Any]:
                 case_id,
                 suite_id,
                 payload.input.strip(),
-                payload.expected_label,
+                expected_label,
                 payload.source_type.strip(),
                 status,
                 message,
@@ -391,6 +399,7 @@ async def import_cases(suite_id: str, request: Request) -> dict[str, Any]:
     errors: list[dict[str, Any]] = []
     imported = 0
     duplicate_count = 0
+    invalid_count = 0
     with db.connect() as connection:
         existing = connection.execute(
             "SELECT id, input FROM cases WHERE suite_id = ?",
@@ -427,16 +436,20 @@ async def import_cases(suite_id: str, request: Request) -> dict[str, Any]:
                 continue
 
             text = case_payload.input.strip()
+            expected_label = _canonical_label(case_payload.expected_label, suite["labels"])
             status, validation_message = validate_case(
                 text,
-                case_payload.expected_label,
+                expected_label,
                 suite["labels"],
                 suite["validation_rules"],
             )
+            if status == "invalid":
+                invalid_count += 1
             duplicate = seen.get(normalized_input(text))
             if duplicate:
-                status = "needs_review"
-                validation_message = f"Duplicate of case {duplicate}."
+                if status != "invalid":
+                    status = "needs_review"
+                    validation_message = f"Duplicate of case {duplicate}."
                 duplicate_count += 1
             case_id = str(uuid.uuid4())
             connection.execute(
@@ -450,7 +463,7 @@ async def import_cases(suite_id: str, request: Request) -> dict[str, Any]:
                     case_id,
                     suite_id,
                     text,
-                    case_payload.expected_label,
+                    expected_label,
                     case_payload.source_type,
                     method_value.strip() if isinstance(method_value, str) and method_value.strip() else None,
                     status,
@@ -467,6 +480,7 @@ async def import_cases(suite_id: str, request: Request) -> dict[str, Any]:
     return {
         "imported": imported,
         "duplicates": duplicate_count,
+        "invalid": invalid_count,
         "rejected": len(errors),
         "errors": errors,
         "message": "Imported cases are marked Needs Review until you approve them.",
@@ -544,9 +558,9 @@ def update_case(case_id: str, payload: CaseUpdate) -> dict[str, Any]:
         if not changes:
             return _case_dict(row)
         text = changes.get("input", row["input"]).strip()
-        expected = changes.get("expected_label", row["expected_label"])
-        notes = changes.get("notes", row["notes"])
         labels = json.loads(row["labels_json"])
+        expected = _canonical_label(changes.get("expected_label", row["expected_label"]), labels)
+        notes = changes.get("notes", row["notes"])
         rules = json.loads(row["rules_json"])
         other_cases = connection.execute(
             "SELECT id, input FROM cases WHERE suite_id = ? AND id != ?",
@@ -583,11 +597,64 @@ def review_case(case_id: str, payload: CaseReview) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail="Test case not found.")
         if payload.status == "approved":
             if row["validation_status"] == "invalid":
-                raise HTTPException(status_code=409, detail="Fix validation errors before approving this case.")
-            if row["duplicate_of"]:
-                raise HTTPException(status_code=409, detail="Resolve the duplicate before approving this case.")
+                reason = row["validation_message"] or "Fix its validation errors."
+                raise HTTPException(status_code=409, detail=f"Cannot approve this case: {reason}")
             if row["expected_label"] is None:
-                raise HTTPException(status_code=409, detail="Add and verify an expected label before approval.")
+                raise HTTPException(status_code=409, detail="Cannot approve this case: add and verify an expected label first.")
+            if row["duplicate_of"]:
+                duplicate = connection.execute(
+                    "SELECT * FROM cases WHERE id = ? AND suite_id = ?",
+                    (row["duplicate_of"], row["suite_id"]),
+                ).fetchone()
+                if duplicate is None or normalized_input(duplicate["input"]) != normalized_input(row["input"]):
+                    raise HTTPException(status_code=409, detail="This duplicate link is no longer valid. Edit the case and try again.")
+                if (
+                    duplicate["expected_label"] is not None
+                    and duplicate["expected_label"].casefold() != row["expected_label"].casefold()
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="This duplicate has a different expected label. Resolve the label conflict by editing the case before approval.",
+                    )
+                suite = _get_suite(row["suite_id"])
+                validation_status, validation_message = validate_case(
+                    row["input"],
+                    row["expected_label"],
+                    suite["labels"],
+                    suite["validation_rules"],
+                )
+                if validation_status == "invalid":
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Cannot approve this case: {validation_message or 'Fix its validation errors.'}",
+                    )
+                connection.execute(
+                    """
+                    UPDATE cases
+                    SET duplicate_of = NULL, validation_status = ?, validation_message = ?
+                    WHERE id = ?
+                    """,
+                    (validation_status, validation_message, case_id),
+                )
+                duplicate_message = f"Duplicate of case {case_id}."
+                connection.execute(
+                    """
+                    UPDATE cases
+                    SET duplicate_of = ?, validation_status = 'needs_review',
+                        validation_message = ?, review_status = 'needs_review'
+                    WHERE id = ?
+                    """,
+                    (case_id, duplicate_message, duplicate["id"]),
+                )
+                connection.execute(
+                    """
+                    UPDATE cases
+                    SET duplicate_of = ?, validation_status = 'needs_review',
+                        validation_message = ?, review_status = 'needs_review'
+                    WHERE suite_id = ? AND duplicate_of = ? AND id != ?
+                    """,
+                    (case_id, duplicate_message, row["suite_id"], duplicate["id"], case_id),
+                )
         connection.execute(
             "UPDATE cases SET review_status = ? WHERE id = ?",
             (payload.status, case_id),
@@ -608,7 +675,7 @@ async def create_run(suite_id: str, payload: EvaluationRequest) -> dict[str, Any
         raise HTTPException(status_code=422, detail=str(error)) from None
     with db.connect() as connection:
         cases = connection.execute(
-            "SELECT * FROM cases WHERE suite_id = ? AND review_status = 'approved' ORDER BY created_at, id",
+            "SELECT * FROM cases WHERE suite_id = ? AND review_status = 'approved' AND duplicate_of IS NULL ORDER BY created_at, id",
             (suite_id,),
         ).fetchall()
         if not cases:

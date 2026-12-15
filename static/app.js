@@ -530,8 +530,8 @@ byId("import-form").addEventListener("submit", async (event) => {
     });
     await refreshSuite();
     byId("import-file").value = "";
-    const summary = `${result.imported} imported · ${result.duplicates} duplicates flagged · ${result.rejected} rejected`;
-    byId("import-feedback").textContent = `${summary}. Imported cases are marked Needs Review.`;
+    const summary = `${result.imported} imported · ${result.duplicates} duplicates flagged · ${result.invalid} need validation fixes · ${result.rejected} rejected`;
+    byId("import-feedback").textContent = `${summary}. Imported cases remain Needs Review. Labels must match this suite's labels (capitalization is ignored).`;
     if (result.errors.length) {
       const firstErrors = result.errors.slice(0, 5).map((item) => `Row ${item.row}: ${item.error}`).join(" ");
       showError("import-error", `${firstErrors}${result.errors.length > 5 ? ` Plus ${result.errors.length - 5} more row errors.` : ""}`);

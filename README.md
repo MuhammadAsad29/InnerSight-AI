@@ -11,6 +11,8 @@ An uncertainty-aware evaluation studio for building reviewed test suites, compar
 
 **CPU-friendly · Human-reviewed ground truth · No local model downloads**
 
+**Live app:** [InnerSight AI — Model evaluation](https://innersight-ai.vercel.app/)
+
 ---
 
 ## At a glance
@@ -96,9 +98,9 @@ text,label
 
 JSON can be a list of cases, an object containing a `cases` list, or an object containing a `data` list. Importing this app’s own case exports is supported.
 
-**Limits:** UTF-8, 2 MB, and 500 rows per file. Invalid rows are reported; exact normalized duplicates are flagged. Imported rows start in **Needs Review** and are not automatically approved.
+**Limits:** UTF-8, 2 MB, and 500 rows per file. Invalid rows are reported; exact normalized duplicates are flagged. Labels are matched to the suite case-insensitively. Imported rows start in **Needs Review** and are not automatically approved. If you approve a valid duplicate with the same label, it becomes the reviewed representative and the previous matching case is marked as a duplicate; an approved run includes only that one representative.
 
-> **Important:** “74 imported” means the rows were processed and stored—not that 74 new, approved cases are ready for a run. If the feedback also says “74 duplicates flagged,” those rows match cases already in that suite. Duplicate cases cannot be approved. A run uses only cases already approved at the time the run starts; approve unique, valid cases and start a new run to include them.
+> **Important:** “74 imported” means the rows were processed and stored—not that 74 new, approved cases are ready for a run. If the feedback also says “74 duplicates flagged,” those rows match cases already in that suite. A valid duplicate with the same label can now be approved as the representative; the previous matching case becomes a duplicate, so the run still evaluates only one copy. A duplicate with a conflicting label must be edited to resolve the conflict first.
 
 ## How it works
 

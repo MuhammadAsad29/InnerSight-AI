@@ -63,7 +63,7 @@ class ApiTests(unittest.TestCase):
         csv_content = (
             "text,label,notes\n"
             "\"I got charged, twice!\",billing,duplicate of an existing case\n"
-            "The application crashes,technical,second label\n"
+            "The application crashes,TECHNICAL,second label\n"
             "I got charged twice,billing,duplicate within this upload\n"
             "A query with no matching category,other,unmapped label\n"
             ",billing,blank input\n"
@@ -77,6 +77,7 @@ class ApiTests(unittest.TestCase):
         summary = response.json()
         self.assertEqual(summary["imported"], 4)
         self.assertEqual(summary["duplicates"], 2)
+        self.assertEqual(summary["invalid"], 1)
         self.assertEqual(summary["rejected"], 1)
 
         imported_suite = self.client.get(f"/api/suites/{suite['id']}").json()
@@ -84,6 +85,10 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(imported), 4)
         self.assertTrue(all(case["review_status"] == "needs_review" for case in imported))
         self.assertEqual(sum(case["validation_status"] == "invalid" for case in imported), 1)
+        self.assertEqual(
+            next(case["expected_label"] for case in imported if case["input"] == "The application crashes"),
+            "technical",
+        )
         self.assertEqual(sum(case["duplicate_of"] is not None for case in imported), 2)
 
     def test_json_import_accepts_export_shape_and_template_download(self):
@@ -135,10 +140,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(generated.json()["created"], 4)
         self.assertTrue(all(case["review_status"] == "needs_review" for case in generated.json()["cases"]))
         duplicate = self.add_case(suite["id"])
-        duplicate_again = self.add_case(suite["id"], text="PLEASE HELP WITH MY BILLING INVOICE!", label="billing")
+        duplicate_again = self.add_case(suite["id"], text="PLEASE HELP WITH MY BILLING INVOICE!", label="technical")
         self.assertEqual(duplicate_again["duplicate_of"], duplicate["id"])
         blocked = self.client.post(f"/api/cases/{duplicate_again['id']}/review", json={"status": "approved"})
         self.assertEqual(blocked.status_code, 409)
+        self.assertIn("different expected label", blocked.json()["detail"])
 
         case_to_run = self.add_case(suite["id"], text="A separate invoice refund is missing.", label="billing")
         approved = self.client.post(f"/api/cases/{case_to_run['id']}/review", json={"status": "approved"})
@@ -184,6 +190,51 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(csv_export.status_code, 200)
         self.assertIn(MODEL_ID, csv_export.text)
         self.assertNotIn(SECRET_MARKER, csv_export.text)
+
+    def test_approving_same_label_duplicate_promotes_it_and_keeps_run_unique(self):
+        suite = self.create_suite()
+        original = self.add_case(suite["id"], text="My invoice was charged twice.", label="billing")
+        imported = self.add_case(
+            suite["id"],
+            text="MY INVOICE WAS CHARGED TWICE!",
+            label="billing",
+        )
+
+        approved = self.client.post(f"/api/cases/{imported['id']}/review", json={"status": "approved"})
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertIsNone(approved.json()["duplicate_of"])
+        self.assertEqual(approved.json()["review_status"], "approved")
+
+        suite_cases = self.client.get(f"/api/suites/{suite['id']}").json()["cases"]
+        original_after_review = next(case for case in suite_cases if case["id"] == original["id"])
+        self.assertEqual(original_after_review["duplicate_of"], imported["id"])
+        self.assertEqual(original_after_review["review_status"], "needs_review")
+
+        async def predict_success(*args, **kwargs):
+            return Prediction(
+                predicted_label="billing",
+                explanation="Duplicate representative test.",
+                confidence=0.8,
+                abstain=False,
+            ), 4
+
+        with patch("app.main.predict", new=AsyncMock(side_effect=predict_success)):
+            run_response = self.client.post(
+                f"/api/suites/{suite['id']}/runs",
+                json={"model_ids": [MODEL_ID]},
+            )
+        self.assertEqual(run_response.status_code, 201, run_response.text)
+        self.assertEqual(len(run_response.json()["cases"]), 1)
+        self.assertEqual(run_response.json()["cases"][0]["case_id"], imported["id"])
+
+    def test_approval_error_explains_when_imported_label_is_not_in_suite(self):
+        suite = self.create_suite()
+        case = self.add_case(suite["id"], text="The customer is unhappy.", label="negative")
+
+        response = self.client.post(f"/api/cases/{case['id']}/review", json={"status": "approved"})
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Expected label must match", response.json()["detail"])
 
     def test_config_reports_key_presence_without_returning_value(self):
         response = self.client.get("/api/config")
